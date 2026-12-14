@@ -98,5 +98,9 @@ body[data-phase="TIME UP"] main{filter:grayscale(1)}
 .heat{display:flex;align-items:center;gap:1em;margin-top:1.5%;font:bold clamp(10px,1.08vw,18px) monospace;color:var(--accent)}
 .heat i{flex:1;height:.7em;background:linear-gradient(90deg,var(--accent) var(--charge),#48241c var(--charge));mask:repeating-linear-gradient(90deg,black 0 1.5%,transparent 1.5% 2%)}
 .order{margin-top:1%;letter-spacing:.045em}
-@media(max-aspect-ratio:4/5){.heat{margin:4% 0}.order{font-size:3.35vw}}
+.month-picker{display:flex;justify-content:center;gap:.4em;margin-top:1.4%;flex-wrap:wrap}
+.month-picker button{height:34px;min-width:48px;padding:0 .7em;font-size:calc(1.05 * var(--u));letter-spacing:.02em;color:var(--accent);border-color:color-mix(in srgb,var(--accent) 60%,black)}
+.month-picker button[aria-pressed=true]{background:var(--accent);color:#080302}
+.month-picker[hidden]{display:none}
+@media(max-aspect-ratio:4/5){.heat{margin:4% 0}.order{font-size:3.35vw}.month-picker{gap:.3em;margin-top:3.5%}.month-picker button{height:30px;min-width:42px;padding-inline:.45em;font-size:clamp(11px,2.8vw,14px)}}
 @media(max-height:540px) and (orientation:landscape){main{margin-block:0}.heat{margin-top:1%}}

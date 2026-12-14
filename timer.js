@@ -6,9 +6,12 @@ const tokyoCalendar = new Intl.DateTimeFormat('en-US',{
 function tokyoMidnight(year, month, day) {
   return Date.parse(`${year}-${String(month).padStart(2,'0')}-${String(day).padStart(2,'0')}T00:00:00+09:00`);
 }
+function tokyoParts(now) {
+  return Object.fromEntries(tokyoCalendar.formatToParts(now).map(({type,value}) => [type,value]));
+}
 // The school year starts in April; monthly deadlines run from June through December.
 function nextTarget(now) {
-  const parts = Object.fromEntries(tokyoCalendar.formatToParts(now).map(({type,value}) => [type,value]));
+  const parts = tokyoParts(now);
   const year = Number(parts.year);
   const start = tokyoMidnight(year,4,1);
   if (now < start) return {at:start,year,month:4,day:1,kind:'start'};
@@ -18,7 +21,18 @@ function nextTarget(now) {
   }
   return {at:tokyoMidnight(year+1,4,1),year:year+1,month:4,day:1,kind:'start'};
 }
-let target = preview ? null : nextTarget(Date.now());
+let selectedMonth = null;
+function targetForMonth(month, now) {
+  const parts = tokyoParts(now);
+  const year = Number(parts.year), currentMonth = Number(parts.month);
+  const currentDue = tokyoMidnight(year,currentMonth,16);
+  const targetYear = month < currentMonth || (month === currentMonth && now >= currentDue) ? year+1 : year;
+  return {at:tokyoMidnight(targetYear,month,16),year:targetYear,month,day:15,kind:'deadline'};
+}
+function targetForSelection(now) {
+  return selectedMonth === null ? nextTarget(now) : targetForMonth(selectedMonth,now);
+}
+let target = preview ? null : targetForSelection(Date.now());
 let deadline = preview ? previewDeadline : target.at;
 let deadlinePassed = false;
 function remaining(now) {
@@ -52,7 +66,7 @@ function renderTarget(next) {
 function refreshTarget(now) {
   if (preview || now < deadline) return;
   const completedDeadline = target.kind === 'deadline';
-  target = nextTarget(now);
+  target = targetForSelection(now);
   deadline = target.at;
   renderTarget(target);
   if (completedDeadline) deadlinePassed = true;
@@ -163,6 +177,21 @@ const phases = [
 ];
 const effects = select('#effects');
 let context, phase, previous;
+const monthPicker = select('.month-picker');
+monthPicker.addEventListener('click', event => {
+  const button = event.target.closest('button[data-month]');
+  if (!button || preview) return;
+  selectedMonth = button.dataset.month === 'auto' ? null : Number(button.dataset.month);
+  monthPicker.querySelectorAll('button').forEach(item => item.setAttribute('aria-pressed',String(item === button)));
+  target = targetForSelection(Date.now());
+  deadline = target.at;
+  deadlinePassed = false;
+  phase = undefined;
+  previous = undefined;
+  renderTarget(target);
+  update();
+  urgency();
+});
 function tone(f, end, delay, duration, level, type='sine'){
   if(!context || context.state !== 'running' || effects.ariaPressed !== 'true') return;
   const start=context.currentTime+delay;
@@ -262,6 +291,7 @@ function impactSound(){
 }
 if(preview){
   select('.target').textContent='演出プレビュー ／ 15秒';
+  monthPicker.hidden=true;
   select('.status').textContent='DEMO';
   document.title='演出プレビュー';
 }
