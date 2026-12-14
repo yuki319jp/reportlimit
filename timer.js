@@ -1,18 +1,100 @@
 const preview = location.hash === "#preview";
-const deadline = preview ? Date.now()+15000 : Date.parse("2026-12-16T00:00:00+09:00");
+const previewDeadline = preview ? Date.now()+15000 : null;
+const tokyoCalendar = new Intl.DateTimeFormat('en-US',{
+  timeZone:'Asia/Tokyo',year:'numeric',month:'2-digit',day:'2-digit'
+});
+function tokyoMidnight(year, month, day) {
+  return Date.parse(`${year}-${String(month).padStart(2,'0')}-${String(day).padStart(2,'0')}T00:00:00+09:00`);
+}
+function tokyoParts(now) {
+  return Object.fromEntries(tokyoCalendar.formatToParts(now).map(({type,value}) => [type,value]));
+}
+// The school year starts in April; monthly deadlines run from June through December.
+function nextTarget(now) {
+  const parts = tokyoParts(now);
+  const year = Number(parts.year);
+  const start = tokyoMidnight(year,4,1);
+  if (now < start) return {at:start,year,month:4,day:1,kind:'start'};
+  for (let month=6;month<=12;month++) {
+    const at = tokyoMidnight(year,month,16);
+    if (now < at) return {at,year,month,day:15,kind:'deadline'};
+  }
+  return {at:tokyoMidnight(year+1,4,1),year:year+1,month:4,day:1,kind:'start'};
+}
+let selectedMonth = null;
+function targetForMonth(month, now) {
+  const parts = tokyoParts(now);
+  const year = Number(parts.year), currentMonth = Number(parts.month);
+  const currentDue = tokyoMidnight(year,currentMonth,16);
+  const targetYear = month < currentMonth || (month === currentMonth && now >= currentDue) ? year+1 : year;
+  return {at:tokyoMidnight(targetYear,month,16),year:targetYear,month,day:15,kind:'deadline'};
+}
+function targetForSelection(now) {
+  return selectedMonth === null ? nextTarget(now) : targetForMonth(selectedMonth,now);
+}
+let target = preview ? null : targetForSelection(Date.now());
+let deadline = preview ? previewDeadline : target.at;
+let deadlinePassed = false;
 function remaining(now) {
   const total = Math.max(0, deadline - now);
+  const days = Math.floor(total / 86400000);
   const parts = [
-    Math.floor(total / 86400000),
+    days,
     Math.floor(total / 3600000) % 24,
     Math.floor(total / 60000) % 60,
     Math.floor(total / 1000) % 60,
     Math.floor(total) % 1000
   ];
-  return parts.map((value, index) => String(value).padStart(index === 4 ? 3 : 2, '0')).join(':');
+  return {
+    value: parts.map((value, index) => String(value).padStart(index === 0 || index === 4 ? 3 : 2, '0')).join(':'),
+    label: parts.map((value, index) => String(value).padStart(index === 0 || index === 4 ? 3 : 2, '0')).join(':')
+  };
 }
 
 const select = s => document.querySelector(s);
+const monthPicker = select('.month-picker');
+let monthChoiceKey;
+function renderTarget(next) {
+  const year = String(next.year), month = String(next.month).padStart(2,'0'), day = String(next.day).padStart(2,'0');
+  const time = select('.target time');
+  time.dateTime = `${year}-${month}-${day}`;
+  time.textContent = `${year}.${month}.${day}`;
+  select('.target b').textContent = next.kind === 'start' ? 'PERIOD START' : 'DEADLINE';
+  const heading = next.kind === 'start' ? 'レポート期間開始まで' : 'レポート締め切りまで';
+  select('h1').textContent = heading;
+  document.title = `${heading} | MAGI SYSTEM`;
+}
+function syncMonthChoices(now) {
+  const parts = tokyoParts(now);
+  const year = Number(parts.year), currentMonth = Number(parts.month);
+  const firstMonth = Math.max(6,currentMonth);
+  const key = `${year}-${firstMonth}`;
+  if (key === monthChoiceKey) return;
+  monthChoiceKey = key;
+  let resetSelection = false;
+  monthPicker.querySelectorAll('button[data-month]').forEach(button => {
+    const month = Number(button.dataset.month);
+    button.hidden = month < firstMonth;
+    if (button.hidden && month === selectedMonth) resetSelection = true;
+  });
+  if (resetSelection) {
+    selectedMonth = null;
+    monthPicker.querySelectorAll('button').forEach(button =>
+      button.setAttribute('aria-pressed',String(button.dataset.month === 'auto')));
+    target = nextTarget(now);
+    deadline = target.at;
+    renderTarget(target);
+  }
+}
+function refreshTarget(now) {
+  if (preview || now < deadline) return;
+  const completedDeadline = target.kind === 'deadline';
+  target = targetForSelection(now);
+  deadline = target.at;
+  renderTarget(target);
+  if (completedDeadline) deadlinePassed = true;
+}
+if (target) renderTarget(target);
 const display = select('#timer');
 const segments = ['abcdef','bc','abdeg','abcdg','bcfg','acdfg','acdefg','abc','abcdefg','abcdfg'];
 const horizontal = 'M4 2L12 0H68L76 2L62 16H18Z';
@@ -28,27 +110,31 @@ function digit(x) {
     <path d="M10 76L18 68H62L70 76L62 84H18Z"/>
   </g>`;
 }
-display.innerHTML = '<svg aria-hidden="true" viewBox="0 0 1096 152" preserveAspectRatio="none"><g>' +
-  [0,210,420,630,840].map(x => digit(x)+digit(x+88)+(x===840?digit(x+176):`<path class="lit" transform="translate(${x+180})" d="M0 42h18v19H0ZM0 91h18v19H0Z"/>`)).join('')+'</g></svg>';
+display.innerHTML = '<svg aria-hidden="true" viewBox="0 0 1184 152" preserveAspectRatio="none"><g>' +
+  [[0,88,176],[298,386],[508,596],[718,806],[928,1016,1104]].map(unit => unit.map(digit).join('')).join('') +
+  [268,478,688,898].map(x => `<path class="lit" transform="translate(${x})" d="M0 42h18v19H0ZM0 91h18v19H0Z"/>`).join('') + '</g></svg>';
 const digits = display.querySelectorAll('g > g');
 const clock = new Intl.DateTimeFormat('ja-JP',{timeZone:'Asia/Tokyo',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'});
 let lastSecond;
 function update() {
   const now = Date.now();
-  const value = remaining(now);
-  display.setAttribute('aria-label',value);
-  const numbers = value.replaceAll(':','');
-  digits.forEach((group,i) => {
-    if(group.dataset.number === numbers[i]) return;
-    group.dataset.number = numbers[i];
-    Array.from(group.children).forEach((path,j) =>
-      path.classList.toggle('lit',segments[numbers[i]].includes('abcdefg'[j])));
-  });
+  refreshTarget(now);
   const second = Math.floor(now/1000);
   if(second !== lastSecond){
     lastSecond = second;
+    syncMonthChoices(now);
     select('.clock time').textContent = clock.format(now);
   }
+  const {value, label} = remaining(now);
+  display.setAttribute('aria-label',label);
+  const numbers = value.replaceAll(':','');
+  digits.forEach((group,i) => {
+    const number = numbers[i];
+    if(group.dataset.number === number) return;
+    group.dataset.number = number;
+    Array.from(group.children).forEach((path,j) =>
+      path.classList.toggle('lit',number !== '' && segments[number].includes('abcdefg'[j])));
+  });
 }
 let countdownFrame;
 function tick(){
@@ -110,10 +196,26 @@ const phases = [
   [3600, 'CRITICAL', '全科目を見直せ　再提出も忘れるな', '#ff3622', 1.19, 1.5],
   [21600, 'URGENT', '残りのレポートを１件ずつ提出せよ', '#ff4815', 1.13, 2],
   [86400, 'ALERT', '映像学習と確認テストを進めろ', '#ff6a16', 1.07, 2.8],
-  [Infinity, 'WARNING', '全科目の未提出・再提出を確認せよ', '#ff9529', 1, 4]
+  [7*86400, 'PREPARE', '締め切りに向けて少しずつ準備しましょう', '#ffc15a', 1, 7],
+  [30*86400, 'PLANNING', '締め切りを確認し、計画を立てましょう', '#9bcdb5', 1, 10],
+  [Infinity, 'SCHEDULED', '次の締め切りは先です　予定を確認しましょう', '#57ffd6', 1, 12]
 ];
 const effects = select('#effects');
 let context, phase, previous;
+monthPicker.addEventListener('click', event => {
+  const button = event.target.closest('button[data-month]');
+  if (!button || preview) return;
+  selectedMonth = button.dataset.month === 'auto' ? null : Number(button.dataset.month);
+  monthPicker.querySelectorAll('button').forEach(item => item.setAttribute('aria-pressed',String(item === button)));
+  target = targetForSelection(Date.now());
+  deadline = target.at;
+  deadlinePassed = false;
+  phase = undefined;
+  previous = undefined;
+  renderTarget(target);
+  update();
+  urgency();
+});
 function tone(f, end, delay, duration, level, type='sine'){
   if(!context || context.state !== 'running' || effects.ariaPressed !== 'true') return;
   const start=context.currentTime+delay;
@@ -152,7 +254,17 @@ function setEffects(on){
 }
 effects.onclick=()=>setEffects(effects.ariaPressed!=='true');
 function urgency(){
-  const left=Math.max(0,Math.ceil((deadline-Date.now())/1000));
+  const now=Date.now();
+  refreshTarget(now);
+  if(deadlinePassed){
+    deadlinePassed=false;
+    audio.pause();
+    signal(true);
+    impactSound();
+    phase=undefined;
+    previous=undefined;
+  }
+  const left=Math.max(0,Math.ceil((deadline-now)/1000));
   if(previous===left) return;
   const next=phases.find(([limit])=>left<=limit);
   if(phase!==next){
@@ -163,13 +275,15 @@ function urgency(){
     document.body.dataset.phase=label;
     select('.warning b').textContent=label;
     select('.order').textContent=message;
-    select('h1').textContent=left?'年間レポート締め切りまで':'年間レポート締め切り終了';
+    const heading=left?(target?.kind==='start'?'レポート期間開始まで':'レポート締め切りまで'):'レポート締め切り終了';
+    select('h1').textContent=heading;
+    document.title=`${heading} | MAGI SYSTEM`;
     audio.playbackRate=rate;
     if(!left) audio.pause();
     if(!left && previous!==undefined) impactSound();
-    if(previous!==undefined) signal(!left);
+    if(previous!==undefined && left<=86400) signal(!left);
   }else if(left>0){
-    if(left<=10 || (left<60 && left%5===0) || (left<600 && left%60===0) || left%3600===0){
+    if(left<=10 || (left<60 && left%5===0) || (left<600 && left%60===0) || (left<=86400 && left%3600===0)){
       const pitch=left<=10?1000:740;
       tone(pitch,pitch,0,.23,.32,'triangle');
       tone(150,46,0,.28,.42);
@@ -201,6 +315,7 @@ function impactSound(){
 }
 if(preview){
   select('.target').textContent='演出プレビュー ／ 15秒';
+  monthPicker.hidden=true;
   select('.status').textContent='DEMO';
   document.title='演出プレビュー';
 }
