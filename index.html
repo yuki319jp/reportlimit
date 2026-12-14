@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>年間レポート締め切りまで | MAGI SYSTEM</title>
+<link rel="stylesheet" href="style.css">
+<body>
+<canvas id="blast" aria-hidden="true"></canvas>
+<header>
+  <svg class="mark" viewBox="0 0 54 44" fill="currentColor" aria-hidden="true"><path id="hex" d="M15 11 21 1H33L39 11 33 21H21Z"/><use href="#hex" x="-13" y="22"/><use href="#hex" x="13" y="22"/></svg>
+  <strong>MAGI SYSTEM</strong>
+  <span class="status">ONLINE</span>
+  <button id="full" aria-label="全画面表示" title="全画面表示"><svg viewBox="0 0 24 24"><path d="M3 9V3H9M15 3H21V9M21 15V21H15M9 21H3V15"/></svg></button>
+</header>
+<main>
+  <div class="warning"><b>WARNING</b></div>
+  <h1>年間レポート締め切りまで</h1>
+  <div class="panel">
+    <div id="timer" role="timer"></div>
+    <div class="labels" aria-hidden="true"><span>DAYS</span><span>HOURS</span><span>MINUTES</span><span>SECONDS</span><span>MS</span></div>
+  </div>
+  <div class="heat"><span>N高等学校　必修授業</span><i></i><span>ZEN Study</span></div>
+  <div class="order" role="status"></div>
+  <div class="target"><b>DEADLINE</b><time datetime="2026-12-16T00:00:00+09:00">2026.12.16 <em>00:00</em></time> JST</div>
+</main>
+<footer>
+  <audio src="final-draft.mp3" loop preload="auto"></audio>
+  <button id="music" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M2 9H6L12 4V20L6 15H2Z"/><path id="sound" d="M16 9L22 15M16 15L22 9"/></svg>BGM <span>OFF</span></button>
+  <button id="effects" aria-pressed="false">SE OFF</button>
+  <input type="range" min="0" max="100" value="38" aria-label="BGM・SE音量">
+  <canvas width="320" height="66" aria-hidden="true"></canvas>
+  <div class="clock">JST <time></time></div>
+</footer>
+<script src="timer.js"></script>
+<script src="blast.js"></script>
+</body></html>

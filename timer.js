@@ -1,0 +1,209 @@
+const preview = location.hash === "#preview";
+const deadline = preview ? Date.now()+15000 : Date.parse("2026-12-16T00:00:00+09:00");
+function remaining(now) {
+  const total = Math.max(0, deadline - now);
+  const parts = [
+    Math.floor(total / 86400000),
+    Math.floor(total / 3600000) % 24,
+    Math.floor(total / 60000) % 60,
+    Math.floor(total / 1000) % 60,
+    Math.floor(total) % 1000
+  ];
+  return parts.map((value, index) => String(value).padStart(index === 4 ? 3 : 2, '0')).join(':');
+}
+
+const select = s => document.querySelector(s);
+const display = select('#timer');
+const segments = ['abcdef','bc','abdeg','abcdg','bcfg','acdfg','acdefg','abc','abcdefg','abcdfg'];
+const horizontal = 'M4 2L12 0H68L76 2L62 16H18Z';
+const vertical = 'M2 4L16 18V66L8 74L0 66V12Z';
+function digit(x) {
+  return `<g transform="translate(${x})">
+    <path d="${horizontal}"/>
+    <path d="${vertical}" transform="translate(80) scale(-1 1)"/>
+    <path d="${vertical}" transform="translate(80 152) scale(-1 -1)"/>
+    <path d="${horizontal}" transform="translate(0 152) scale(1 -1)"/>
+    <path d="${vertical}" transform="translate(0 152) scale(1 -1)"/>
+    <path d="${vertical}"/>
+    <path d="M10 76L18 68H62L70 76L62 84H18Z"/>
+  </g>`;
+}
+display.innerHTML = '<svg aria-hidden="true" viewBox="0 0 1096 152" preserveAspectRatio="none"><g>' +
+  [0,210,420,630,840].map(x => digit(x)+digit(x+88)+(x===840?digit(x+176):`<path class="lit" transform="translate(${x+180})" d="M0 42h18v19H0ZM0 91h18v19H0Z"/>`)).join('')+'</g></svg>';
+const digits = display.querySelectorAll('g > g');
+const clock = new Intl.DateTimeFormat('ja-JP',{timeZone:'Asia/Tokyo',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'});
+let lastSecond;
+function update() {
+  const now = Date.now();
+  const value = remaining(now);
+  display.setAttribute('aria-label',value);
+  const numbers = value.replaceAll(':','');
+  digits.forEach((group,i) => {
+    if(group.dataset.number === numbers[i]) return;
+    group.dataset.number = numbers[i];
+    Array.from(group.children).forEach((path,j) =>
+      path.classList.toggle('lit',segments[numbers[i]].includes('abcdefg'[j])));
+  });
+  const second = Math.floor(now/1000);
+  if(second !== lastSecond){
+    lastSecond = second;
+    select('.clock time').textContent = clock.format(now);
+  }
+}
+let countdownFrame;
+function tick(){
+  update();
+  countdownFrame = requestAnimationFrame(tick);
+}
+tick();
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) cancelAnimationFrame(countdownFrame);
+  else tick();
+});
+
+const audio = select('audio'), music = select('#music'), volume = select('input');
+let master;
+volume.oninput = () => {
+  audio.volume = volume.value/100;
+  if (master) master.gain.value = audio.volume;
+  volume.style.setProperty('--level',volume.value+'%');
+};
+volume.oninput();
+const canvas = select('footer canvas'), ctx = canvas.getContext('2d');
+const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+let frame;
+function waveform(){
+  ctx.clearRect(0,0,320,66);
+  ctx.fillStyle = audio.paused ? '#cf481b' : '#57ffd6';
+  const t = reduced.matches ? 0 : audio.currentTime;
+  for(let i=0;i<64;i++){
+    const height = audio.paused ? 4 : 4+54*audio.volume*Math.abs(Math.sin(i*1.9+t*5)+Math.cos(i*.29-t*8))*Math.exp(-(t%.6));
+    ctx.fillRect(i*5,33-height/2,3,height);
+  }
+  if(!audio.paused && !reduced.matches) frame=requestAnimationFrame(waveform);
+}
+function syncMusic(){
+  const on = !audio.paused;
+  music.setAttribute('aria-pressed',on);
+  music.querySelector('span').textContent = on?'ON':'OFF';
+  select('#sound').setAttribute('d',on?'M15 8Q19 12 15 16M18 5Q25 12 18 19':'M16 9L22 15M16 15L22 9');
+  cancelAnimationFrame(frame);
+  waveform();
+}
+audio.onplay = audio.onpause = syncMusic;
+syncMusic();
+music.onclick = () => audio.paused ? audio.play().catch(syncMusic) : audio.pause();
+const full = select('#full');
+full.hidden = !document.fullscreenEnabled;
+if(full.hidden) full.style.display='none';
+full.onclick = () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
+document.onfullscreenchange = () => {
+  full.title = document.fullscreenElement?'全画面を終了':'全画面表示';
+  full.setAttribute('aria-label',full.title);
+};
+
+// Remaining seconds, warning, instruction, accent, playback rate, pulse period.
+const phases = [
+  [0, 'TIME UP', '提出期限を過ぎました', '#b2afb4', 1, 0],
+  [60, 'FINAL COUNT', '解答を送信し、提出状況を確認せよ', '#fff0dc', 1.31, 1],
+  [600, 'EMERGENCY', '未提出を残すな　提出を急げ', '#ff3036', 1.25, 1.2],
+  [3600, 'CRITICAL', '全科目を見直せ　再提出も忘れるな', '#ff3622', 1.19, 1.5],
+  [21600, 'URGENT', '残りのレポートを１件ずつ提出せよ', '#ff4815', 1.13, 2],
+  [86400, 'ALERT', '映像学習と確認テストを進めろ', '#ff6a16', 1.07, 2.8],
+  [Infinity, 'WARNING', '全科目の未提出・再提出を確認せよ', '#ff9529', 1, 4]
+];
+const effects = select('#effects');
+let context, phase, previous;
+function tone(f, end, delay, duration, level, type='sine'){
+  if(!context || context.state !== 'running' || effects.ariaPressed !== 'true') return;
+  const start=context.currentTime+delay;
+  const osc=context.createOscillator(), env=context.createGain();
+  osc.type=type;
+  osc.frequency.setValueAtTime(f,start);
+  osc.frequency.exponentialRampToValueAtTime(end,start+duration);
+  env.gain.setValueAtTime(0,start);
+  env.gain.linearRampToValueAtTime(level,start+.006);
+  env.gain.exponentialRampToValueAtTime(.0001,start+duration);
+  osc.connect(env).connect(master);
+  osc.start(start);
+  osc.stop(start+duration);
+}
+function signal(ended=false){
+  if(ended){
+    tone(440,55,0,2,.49,'triangle');
+    tone(220,110,.24,2.1,.36);
+  }else{
+    tone(640,920,0,.17,.31,'triangle');
+    tone(960,1280,.15,.32,.29,'triangle');
+    tone(180,48,0,.55,.45);
+  }
+}
+function setEffects(on){
+  effects.ariaPressed=String(on);
+  effects.textContent=on?'SE ON':'SE OFF';
+  if(!on){context?.suspend();return;}
+  if(!context){
+    context=new AudioContext();
+    master=context.createGain();
+    master.gain.value=audio.volume;
+    master.connect(context.destination);
+  }
+  context.resume().then(()=>signal(Date.now()>=deadline));
+}
+effects.onclick=()=>setEffects(effects.ariaPressed!=='true');
+function urgency(){
+  const left=Math.max(0,Math.ceil((deadline-Date.now())/1000));
+  if(previous===left) return;
+  const next=phases.find(([limit])=>left<=limit);
+  if(phase!==next){
+    phase=next;
+    const [,label,message,color,rate,period]=phase;
+    document.body.style.setProperty('--accent',color);
+    document.body.style.setProperty('--period',period+'s');
+    document.body.dataset.phase=label;
+    select('.warning b').textContent=label;
+    select('.order').textContent=message;
+    select('h1').textContent=left?'年間レポート締め切りまで':'年間レポート締め切り終了';
+    audio.playbackRate=rate;
+    if(!left) audio.pause();
+    if(!left && previous!==undefined) impactSound();
+    if(previous!==undefined) signal(!left);
+  }else if(left>0){
+    if(left<=10 || (left<60 && left%5===0) || (left<600 && left%60===0) || left%3600===0){
+      const pitch=left<=10?1000:740;
+      tone(pitch,pitch,0,.23,.32,'triangle');
+      tone(150,46,0,.28,.42);
+    }else if(left<=3600 && left%15===0){
+      tone(110,40,0,.21,.25);
+    }
+  }
+  previous=left;
+}
+function scheduleUrgency(){
+  urgency();
+  setTimeout(scheduleUrgency,1005-Date.now()%1000);
+}
+function impactSound(){
+  if(!context || effects.ariaPressed!=='true') return;
+  const buffer=context.createBuffer(1,context.sampleRate*3,context.sampleRate);
+  const data=buffer.getChannelData(0);
+  let low=0;
+  for(let i=0;i<data.length;i++){
+    const t=i/context.sampleRate, noise=Math.random()*2-1;
+    low+=.055*(noise-low);
+    data[i]=(low*2.3+noise*.45*Math.exp(-9*t))*Math.exp(-1.95*t);
+  }
+  const source=context.createBufferSource();
+  source.buffer=buffer;
+  source.connect(master);
+  source.start();
+  tone(125,28,0,1.8,.55);
+}
+if(preview){
+  select('.target').textContent='演出プレビュー ／ 15秒';
+  select('.status').textContent='DEMO';
+  document.title='演出プレビュー';
+}
+scheduleUrgency();
+document.addEventListener('visibilitychange',urgency);
+if(Date.now()<deadline) audio.play().catch(syncMusic);
