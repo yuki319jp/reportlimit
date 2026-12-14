@@ -1,5 +1,38 @@
 const preview = location.hash === "#preview";
-const deadline = preview ? Date.now()+15000 : Date.parse("2026-12-16T00:00:00+09:00");
+const previewDeadline = preview ? Date.now()+15000 : null;
+const tokyoCalendar = new Intl.DateTimeFormat('en-US',{
+  timeZone:'Asia/Tokyo',year:'numeric',month:'2-digit',day:'2-digit'
+});
+function tokyoMidnight(year, month, day) {
+  return Date.parse(`${year}-${String(month).padStart(2,'0')}-${String(day).padStart(2,'0')}T00:00:00+09:00`);
+}
+// The school year runs from April through March; monthly deadlines start in June.
+function nextTarget(now) {
+  const parts = Object.fromEntries(tokyoCalendar.formatToParts(now).map(({type,value}) => [type,value]));
+  const year = Number(parts.year);
+  const monthNow = Number(parts.month);
+  const start = tokyoMidnight(year,4,1);
+  if (monthNow < 4) {
+    for (let month=1;month<=3;month++) {
+      const at = tokyoMidnight(year,month,16);
+      if (now < at) return {at,year,month,day:15,kind:'deadline'};
+    }
+    return {at:start,year,month:4,day:1,kind:'start'};
+  }
+  if (now < start) return {at:start,year,month:4,day:1,kind:'start'};
+  for (let month=6;month<=12;month++) {
+    const at = tokyoMidnight(year,month,16);
+    if (now < at) return {at,year,month,day:15,kind:'deadline'};
+  }
+  for (let month=1;month<=3;month++) {
+    const at = tokyoMidnight(year+1,month,16);
+    if (now < at) return {at,year:year+1,month,day:15,kind:'deadline'};
+  }
+  return {at:tokyoMidnight(year+1,4,1),year:year+1,month:4,day:1,kind:'start'};
+}
+let target = preview ? null : nextTarget(Date.now());
+let deadline = preview ? previewDeadline : target.at;
+let deadlinePassed = false;
 function remaining(now) {
   const total = Math.max(0, deadline - now);
   const days = Math.floor(total / 86400000);
@@ -18,6 +51,25 @@ function remaining(now) {
 }
 
 const select = s => document.querySelector(s);
+function renderTarget(next) {
+  const year = String(next.year), month = String(next.month).padStart(2,'0'), day = String(next.day).padStart(2,'0');
+  const time = select('.target time');
+  time.dateTime = `${year}-${month}-${day}`;
+  time.textContent = `${year}.${month}.${day}`;
+  select('.target b').textContent = next.kind === 'start' ? 'PERIOD START' : 'DEADLINE';
+  const heading = next.kind === 'start' ? 'レポート期間開始まで' : 'レポート締め切りまで';
+  select('h1').textContent = heading;
+  document.title = `${heading} | MAGI SYSTEM`;
+}
+function refreshTarget(now) {
+  if (preview || now < deadline) return;
+  const completedDeadline = target.kind === 'deadline';
+  target = nextTarget(now);
+  deadline = target.at;
+  renderTarget(target);
+  if (completedDeadline) deadlinePassed = true;
+}
+if (target) renderTarget(target);
 const display = select('#timer');
 const segments = ['abcdef','bc','abdeg','abcdg','bcfg','acdfg','acdefg','abc','abcdefg','abcdfg'];
 const horizontal = 'M4 2L12 0H68L76 2L62 16H18Z';
@@ -41,6 +93,7 @@ const clock = new Intl.DateTimeFormat('ja-JP',{timeZone:'Asia/Tokyo',hour:'2-dig
 let lastSecond;
 function update() {
   const now = Date.now();
+  refreshTarget(now);
   const {days, value, label} = remaining(now);
   display.setAttribute('aria-label',label);
   const numbers = value.replaceAll(':','');
@@ -160,7 +213,17 @@ function setEffects(on){
 }
 effects.onclick=()=>setEffects(effects.ariaPressed!=='true');
 function urgency(){
-  const left=Math.max(0,Math.ceil((deadline-Date.now())/1000));
+  const now=Date.now();
+  refreshTarget(now);
+  if(deadlinePassed){
+    deadlinePassed=false;
+    audio.pause();
+    signal(true);
+    impactSound();
+    phase=undefined;
+    previous=undefined;
+  }
+  const left=Math.max(0,Math.ceil((deadline-now)/1000));
   if(previous===left) return;
   const next=phases.find(([limit])=>left<=limit);
   if(phase!==next){
@@ -171,7 +234,9 @@ function urgency(){
     document.body.dataset.phase=label;
     select('.warning b').textContent=label;
     select('.order').textContent=message;
-    select('h1').textContent=left?'年間レポート締め切りまで':'年間レポート締め切り終了';
+    const heading=left?(target?.kind==='start'?'レポート期間開始まで':'レポート締め切りまで'):'レポート締め切り終了';
+    select('h1').textContent=heading;
+    document.title=`${heading} | MAGI SYSTEM`;
     audio.playbackRate=rate;
     if(!left) audio.pause();
     if(!left && previous!==undefined) impactSound();
