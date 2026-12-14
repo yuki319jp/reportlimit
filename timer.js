@@ -2,14 +2,19 @@ const preview = location.hash === "#preview";
 const deadline = preview ? Date.now()+15000 : Date.parse("2026-12-16T00:00:00+09:00");
 function remaining(now) {
   const total = Math.max(0, deadline - now);
+  const days = Math.floor(total / 86400000);
   const parts = [
-    Math.floor(total / 86400000),
+    days,
     Math.floor(total / 3600000) % 24,
     Math.floor(total / 60000) % 60,
     Math.floor(total / 1000) % 60,
     Math.floor(total) % 1000
   ];
-  return parts.map((value, index) => String(value).padStart(index === 4 ? 3 : 2, '0')).join(':');
+  return {
+    days,
+    value: parts.map((value, index) => String(value).padStart(index === 0 || index === 4 ? 3 : 2, '0')).join(':'),
+    label: parts.map((value, index) => String(value).padStart(index === 4 ? 3 : 2, '0')).join(':')
+  };
 }
 
 const select = s => document.querySelector(s);
@@ -28,21 +33,24 @@ function digit(x) {
     <path d="M10 76L18 68H62L70 76L62 84H18Z"/>
   </g>`;
 }
-display.innerHTML = '<svg aria-hidden="true" viewBox="0 0 1096 152" preserveAspectRatio="none"><g>' +
-  [0,210,420,630,840].map(x => digit(x)+digit(x+88)+(x===840?digit(x+176):`<path class="lit" transform="translate(${x+180})" d="M0 42h18v19H0ZM0 91h18v19H0Z"/>`)).join('')+'</g></svg>';
+display.innerHTML = '<svg aria-hidden="true" viewBox="0 0 1184 152" preserveAspectRatio="none"><g>' +
+  [[0,88,176],[298,386],[508,596],[718,806],[928,1016,1104]].map(unit => unit.map(digit).join('')).join('') +
+  [268,478,688,898].map(x => `<path class="lit" transform="translate(${x})" d="M0 42h18v19H0ZM0 91h18v19H0Z"/>`).join('') + '</g></svg>';
 const digits = display.querySelectorAll('g > g');
 const clock = new Intl.DateTimeFormat('ja-JP',{timeZone:'Asia/Tokyo',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'});
 let lastSecond;
 function update() {
   const now = Date.now();
-  const value = remaining(now);
-  display.setAttribute('aria-label',value);
+  const {days, value, label} = remaining(now);
+  display.setAttribute('aria-label',label);
   const numbers = value.replaceAll(':','');
   digits.forEach((group,i) => {
-    if(group.dataset.number === numbers[i]) return;
-    group.dataset.number = numbers[i];
+    const number = i === 0 && days < 100 ? '' : numbers[i];
+    group.style.visibility = number ? 'visible' : 'hidden';
+    if(group.dataset.number === number) return;
+    group.dataset.number = number;
     Array.from(group.children).forEach((path,j) =>
-      path.classList.toggle('lit',segments[numbers[i]].includes('abcdefg'[j])));
+      path.classList.toggle('lit',number !== '' && segments[number].includes('abcdefg'[j])));
   });
   const second = Math.floor(now/1000);
   if(second !== lastSecond){

@@ -62,6 +62,7 @@ main{margin:2vh auto}
 header,footer{padding-block:1vh}
 }
 .labels span{width:15.33%}
+.labels span:first-child{width:23.36%}
 .labels span:last-child{width:23.36%}
 #timer .lit{fill:var(--accent)}
 body{--hot:var(--accent);--edge:color-mix(in srgb,var(--accent) 60%,black)}
