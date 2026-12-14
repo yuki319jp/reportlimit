@@ -6,27 +6,15 @@ const tokyoCalendar = new Intl.DateTimeFormat('en-US',{
 function tokyoMidnight(year, month, day) {
   return Date.parse(`${year}-${String(month).padStart(2,'0')}-${String(day).padStart(2,'0')}T00:00:00+09:00`);
 }
-// The school year runs from April through March; monthly deadlines start in June.
+// The school year starts in April; monthly deadlines run from June through December.
 function nextTarget(now) {
   const parts = Object.fromEntries(tokyoCalendar.formatToParts(now).map(({type,value}) => [type,value]));
   const year = Number(parts.year);
-  const monthNow = Number(parts.month);
   const start = tokyoMidnight(year,4,1);
-  if (monthNow < 4) {
-    for (let month=1;month<=3;month++) {
-      const at = tokyoMidnight(year,month,16);
-      if (now < at) return {at,year,month,day:15,kind:'deadline'};
-    }
-    return {at:start,year,month:4,day:1,kind:'start'};
-  }
   if (now < start) return {at:start,year,month:4,day:1,kind:'start'};
   for (let month=6;month<=12;month++) {
     const at = tokyoMidnight(year,month,16);
     if (now < at) return {at,year,month,day:15,kind:'deadline'};
-  }
-  for (let month=1;month<=3;month++) {
-    const at = tokyoMidnight(year+1,month,16);
-    if (now < at) return {at,year:year+1,month,day:15,kind:'deadline'};
   }
   return {at:tokyoMidnight(year+1,4,1),year:year+1,month:4,day:1,kind:'start'};
 }
