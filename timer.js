@@ -46,13 +46,14 @@ function remaining(now) {
     Math.floor(total) % 1000
   ];
   return {
-    days,
     value: parts.map((value, index) => String(value).padStart(index === 0 || index === 4 ? 3 : 2, '0')).join(':'),
-    label: parts.map((value, index) => String(value).padStart(index === 4 ? 3 : 2, '0')).join(':')
+    label: parts.map((value, index) => String(value).padStart(index === 0 || index === 4 ? 3 : 2, '0')).join(':')
   };
 }
 
 const select = s => document.querySelector(s);
+const monthPicker = select('.month-picker');
+let monthChoiceKey;
 function renderTarget(next) {
   const year = String(next.year), month = String(next.month).padStart(2,'0'), day = String(next.day).padStart(2,'0');
   const time = select('.target time');
@@ -62,6 +63,28 @@ function renderTarget(next) {
   const heading = next.kind === 'start' ? 'レポート期間開始まで' : 'レポート締め切りまで';
   select('h1').textContent = heading;
   document.title = `${heading} | MAGI SYSTEM`;
+}
+function syncMonthChoices(now) {
+  const parts = tokyoParts(now);
+  const year = Number(parts.year), currentMonth = Number(parts.month);
+  const firstMonth = Math.max(6,currentMonth);
+  const key = `${year}-${firstMonth}`;
+  if (key === monthChoiceKey) return;
+  monthChoiceKey = key;
+  let resetSelection = false;
+  monthPicker.querySelectorAll('button[data-month]').forEach(button => {
+    const month = Number(button.dataset.month);
+    button.hidden = month < firstMonth;
+    if (button.hidden && month === selectedMonth) resetSelection = true;
+  });
+  if (resetSelection) {
+    selectedMonth = null;
+    monthPicker.querySelectorAll('button').forEach(button =>
+      button.setAttribute('aria-pressed',String(button.dataset.month === 'auto')));
+    target = nextTarget(now);
+    deadline = target.at;
+    renderTarget(target);
+  }
 }
 function refreshTarget(now) {
   if (preview || now < deadline) return;
@@ -96,22 +119,22 @@ let lastSecond;
 function update() {
   const now = Date.now();
   refreshTarget(now);
-  const {days, value, label} = remaining(now);
+  const second = Math.floor(now/1000);
+  if(second !== lastSecond){
+    lastSecond = second;
+    syncMonthChoices(now);
+    select('.clock time').textContent = clock.format(now);
+  }
+  const {value, label} = remaining(now);
   display.setAttribute('aria-label',label);
   const numbers = value.replaceAll(':','');
   digits.forEach((group,i) => {
-    const number = i === 0 && days < 100 ? '' : numbers[i];
-    group.style.visibility = number ? 'visible' : 'hidden';
+    const number = numbers[i];
     if(group.dataset.number === number) return;
     group.dataset.number = number;
     Array.from(group.children).forEach((path,j) =>
       path.classList.toggle('lit',number !== '' && segments[number].includes('abcdefg'[j])));
   });
-  const second = Math.floor(now/1000);
-  if(second !== lastSecond){
-    lastSecond = second;
-    select('.clock time').textContent = clock.format(now);
-  }
 }
 let countdownFrame;
 function tick(){
@@ -173,11 +196,12 @@ const phases = [
   [3600, 'CRITICAL', '全科目を見直せ　再提出も忘れるな', '#ff3622', 1.19, 1.5],
   [21600, 'URGENT', '残りのレポートを１件ずつ提出せよ', '#ff4815', 1.13, 2],
   [86400, 'ALERT', '映像学習と確認テストを進めろ', '#ff6a16', 1.07, 2.8],
-  [Infinity, 'WARNING', '全科目の未提出・再提出を確認せよ', '#ff9529', 1, 4]
+  [7*86400, 'PREPARE', '締め切りに向けて少しずつ準備しましょう', '#ffc15a', 1, 7],
+  [30*86400, 'PLANNING', '締め切りを確認し、計画を立てましょう', '#9bcdb5', 1, 10],
+  [Infinity, 'SCHEDULED', '次の締め切りは先です　予定を確認しましょう', '#57ffd6', 1, 12]
 ];
 const effects = select('#effects');
 let context, phase, previous;
-const monthPicker = select('.month-picker');
 monthPicker.addEventListener('click', event => {
   const button = event.target.closest('button[data-month]');
   if (!button || preview) return;
@@ -257,9 +281,9 @@ function urgency(){
     audio.playbackRate=rate;
     if(!left) audio.pause();
     if(!left && previous!==undefined) impactSound();
-    if(previous!==undefined) signal(!left);
+    if(previous!==undefined && left<=86400) signal(!left);
   }else if(left>0){
-    if(left<=10 || (left<60 && left%5===0) || (left<600 && left%60===0) || left%3600===0){
+    if(left<=10 || (left<60 && left%5===0) || (left<600 && left%60===0) || (left<=86400 && left%3600===0)){
       const pitch=left<=10?1000:740;
       tone(pitch,pitch,0,.23,.32,'triangle');
       tone(150,46,0,.28,.42);
