@@ -1,5 +1,14 @@
+const query = new URLSearchParams(location.search);
+const requestedTestTime = Date.parse(query.get('testNow') || '');
+const testTime = Number.isFinite(requestedTestTime) ? requestedTestTime : null;
+const requestedTestRate = Number(query.get('testRate'));
+const clockRate = testTime === null ? 1 : Math.min(3600, Math.max(.1, Number.isFinite(requestedTestRate) && requestedTestRate > 0 ? requestedTestRate : 1));
+const clockStartedAt = performance.now();
+function now(){
+  return testTime === null ? Date.now() : testTime+(performance.now()-clockStartedAt)*clockRate;
+}
 const preview = location.hash === "#preview";
-const previewDeadline = preview ? Date.now()+15000 : null;
+const previewDeadline = preview ? now()+15000 : null;
 const tokyoCalendar = new Intl.DateTimeFormat('en-US',{
   timeZone:'Asia/Tokyo',year:'numeric',month:'2-digit',day:'2-digit'
 });
@@ -32,9 +41,17 @@ function targetForMonth(month, now) {
 function targetForSelection(now) {
   return selectedMonth === null ? nextTarget(now) : targetForMonth(selectedMonth,now);
 }
-let target = preview ? null : targetForSelection(Date.now());
+let target = preview ? null : targetForSelection(now());
 let deadline = preview ? previewDeadline : target.at;
-let deadlinePassed = false;
+const BLAST_DURATION = 3200;
+let activeBlast = null;
+let lastBlastedDeadline = null;
+let phase, previous;
+window.reportCountdown = Object.freeze({
+  now,
+  get deadline(){return deadline;},
+  get preview(){return preview;}
+});
 function remaining(now) {
   const total = Math.max(0, deadline - now);
   const days = Math.floor(total / 86400000);
@@ -81,18 +98,65 @@ function syncMonthChoices(now) {
     selectedMonth = null;
     monthPicker.querySelectorAll('button').forEach(button =>
       button.setAttribute('aria-pressed',String(button.dataset.month === 'auto')));
-    target = nextTarget(now);
-    deadline = target.at;
-    renderTarget(target);
+    if (!activeBlast) {
+      target = nextTarget(now);
+      deadline = target.at;
+      renderTarget(target);
+      phase = undefined;
+      previous = undefined;
+    }
   }
 }
-function refreshTarget(now) {
-  if (preview || now < deadline) return;
-  const completedDeadline = target.kind === 'deadline';
+function advanceTarget(now){
+  if (preview) return;
   target = targetForSelection(now);
   deadline = target.at;
   renderTarget(target);
-  if (completedDeadline) deadlinePassed = true;
+  phase = undefined;
+  previous = undefined;
+}
+function startBlast(now){
+  if (lastBlastedDeadline === deadline) return;
+  lastBlastedDeadline = deadline;
+  activeBlast = {deadline,startedAt:now,endsAt:now+BLAST_DURATION};
+  phase = undefined;
+  previous = undefined;
+  audio.pause();
+  window.dispatchEvent(new CustomEvent('report:blaststart',{detail:{...activeBlast}}));
+  signal(true);
+  impactSound();
+}
+function finishBlast(now){
+  const completed = activeBlast;
+  activeBlast = null;
+  if (!preview) advanceTarget(now);
+  else {
+    phase = undefined;
+    previous = undefined;
+  }
+  window.dispatchEvent(new CustomEvent('report:blastend',{detail:{...completed}}));
+}
+function refreshTarget(now, allowBlast = !document.hidden){
+  if (activeBlast) {
+    if (now >= activeBlast.endsAt) finishBlast(now);
+    return;
+  }
+  if (now < deadline) return;
+  if (preview) {
+    if (lastBlastedDeadline === deadline) return;
+    if (allowBlast && !document.hidden) startBlast(now);
+    else {
+      lastBlastedDeadline = deadline;
+      phase = undefined;
+      previous = undefined;
+    }
+    return;
+  }
+  if (target.kind === 'deadline' && allowBlast && !document.hidden) {
+    if (lastBlastedDeadline !== deadline) startBlast(now);
+    return;
+  }
+  advanceTarget(now);
 }
 if (target) renderTarget(target);
 const display = select('#timer');
@@ -117,15 +181,16 @@ const digits = display.querySelectorAll('g > g');
 const clock = new Intl.DateTimeFormat('ja-JP',{timeZone:'Asia/Tokyo',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'});
 let lastSecond;
 function update() {
-  const now = Date.now();
-  refreshTarget(now);
-  const second = Math.floor(now/1000);
+  const current = now();
+  const blastBefore = activeBlast;
+  refreshTarget(current);
+  const second = Math.floor(current/1000);
   if(second !== lastSecond){
     lastSecond = second;
-    syncMonthChoices(now);
-    select('.clock time').textContent = clock.format(now);
+    syncMonthChoices(current);
+    select('.clock time').textContent = clock.format(current);
   }
-  const {value, label} = remaining(now);
+  const {value, label} = remaining(current);
   display.setAttribute('aria-label',label);
   const numbers = value.replaceAll(':','');
   digits.forEach((group,i) => {
@@ -135,6 +200,7 @@ function update() {
     Array.from(group.children).forEach((path,j) =>
       path.classList.toggle('lit',number !== '' && segments[number].includes('abcdefg'[j])));
   });
+  if (blastBefore !== activeBlast) renderUrgency(current);
 }
 let countdownFrame;
 function tick(){
@@ -143,8 +209,15 @@ function tick(){
 }
 tick();
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) cancelAnimationFrame(countdownFrame);
-  else tick();
+  if (document.hidden) {
+    cancelAnimationFrame(countdownFrame);
+    stopTransientEffects();
+  }
+  else {
+    refreshTarget(now(),false);
+    tick();
+    urgency();
+  }
 });
 
 const audio = select('audio'), music = select('#music'), volume = select('input');
@@ -201,15 +274,24 @@ const phases = [
   [Infinity, 'SCHEDULED', '次の締め切りは先です　予定を確認しましょう', '#57ffd6', 1, 12]
 ];
 const effects = select('#effects');
-let context, phase, previous;
+let context;
+const soundSources = new Set();
+function stopTransientEffects(){
+  for(const source of soundSources) source.stop();
+  soundSources.clear();
+}
 monthPicker.addEventListener('click', event => {
   const button = event.target.closest('button[data-month]');
   if (!button || preview) return;
+  refreshTarget(now());
   selectedMonth = button.dataset.month === 'auto' ? null : Number(button.dataset.month);
   monthPicker.querySelectorAll('button').forEach(item => item.setAttribute('aria-pressed',String(item === button)));
-  target = targetForSelection(Date.now());
+  if (activeBlast) {
+    update();
+    return;
+  }
+  target = targetForSelection(now());
   deadline = target.at;
-  deadlinePassed = false;
   phase = undefined;
   previous = undefined;
   renderTarget(target);
@@ -217,7 +299,7 @@ monthPicker.addEventListener('click', event => {
   urgency();
 });
 function tone(f, end, delay, duration, level, type='sine'){
-  if(!context || context.state !== 'running' || effects.ariaPressed !== 'true') return;
+  if(!context || context.state !== 'running' || effects.ariaPressed !== 'true' || document.hidden) return;
   const start=context.currentTime+delay;
   const osc=context.createOscillator(), env=context.createGain();
   osc.type=type;
@@ -229,6 +311,8 @@ function tone(f, end, delay, duration, level, type='sine'){
   osc.connect(env).connect(master);
   osc.start(start);
   osc.stop(start+duration);
+  osc.onended=()=>soundSources.delete(osc);
+  soundSources.add(osc);
 }
 function signal(ended=false){
   if(ended){
@@ -243,28 +327,23 @@ function signal(ended=false){
 function setEffects(on){
   effects.ariaPressed=String(on);
   effects.textContent=on?'SE ON':'SE OFF';
-  if(!on){context?.suspend();return;}
+  if(!on){
+    if(master) master.gain.value=0;
+    stopTransientEffects();
+    context?.suspend();
+    return;
+  }
   if(!context){
     context=new AudioContext();
     master=context.createGain();
-    master.gain.value=audio.volume;
     master.connect(context.destination);
   }
-  context.resume().then(()=>signal(Date.now()>=deadline));
+  master.gain.value=audio.volume;
+  context.resume().then(()=>activeBlast ? impactSound() : signal(now()>=deadline));
 }
 effects.onclick=()=>setEffects(effects.ariaPressed!=='true');
-function urgency(){
-  const now=Date.now();
-  refreshTarget(now);
-  if(deadlinePassed){
-    deadlinePassed=false;
-    audio.pause();
-    signal(true);
-    impactSound();
-    phase=undefined;
-    previous=undefined;
-  }
-  const left=Math.max(0,Math.ceil((deadline-now)/1000));
+function renderUrgency(now){
+  const left=activeBlast ? 0 : Math.max(0,Math.ceil((deadline-now)/1000));
   if(previous===left) return;
   const next=phases.find(([limit])=>left<=limit);
   if(phase!==next){
@@ -280,7 +359,6 @@ function urgency(){
     document.title=`${heading} | MAGI SYSTEM`;
     audio.playbackRate=rate;
     if(!left) audio.pause();
-    if(!left && previous!==undefined) impactSound();
     if(previous!==undefined && left<=86400) signal(!left);
   }else if(left>0){
     if(left<=10 || (left<60 && left%5===0) || (left<600 && left%60===0) || (left<=86400 && left%3600===0)){
@@ -293,12 +371,17 @@ function urgency(){
   }
   previous=left;
 }
+function urgency(){
+  const current=now();
+  refreshTarget(current);
+  renderUrgency(current);
+}
 function scheduleUrgency(){
   urgency();
-  setTimeout(scheduleUrgency,1005-Date.now()%1000);
+  setTimeout(scheduleUrgency,Math.max(16,(1005-now()%1000)/clockRate));
 }
 function impactSound(){
-  if(!context || effects.ariaPressed!=='true') return;
+  if(!context || effects.ariaPressed!=='true' || document.hidden) return;
   const buffer=context.createBuffer(1,context.sampleRate*3,context.sampleRate);
   const data=buffer.getChannelData(0);
   let low=0;
@@ -311,6 +394,8 @@ function impactSound(){
   source.buffer=buffer;
   source.connect(master);
   source.start();
+  source.onended=()=>soundSources.delete(source);
+  soundSources.add(source);
   tone(125,28,0,1.8,.55);
 }
 if(preview){
@@ -318,7 +403,9 @@ if(preview){
   monthPicker.hidden=true;
   select('.status').textContent='DEMO';
   document.title='演出プレビュー';
+}else if(testTime !== null){
+  select('.status').textContent=`TEST CLOCK ×${clockRate}`;
 }
 scheduleUrgency();
 document.addEventListener('visibilitychange',urgency);
-if(Date.now()<deadline) audio.play().catch(syncMusic);
+if(now()<deadline) audio.play().catch(syncMusic);
